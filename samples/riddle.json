@@ -1,0 +1,22 @@
+{
+  "lines": [
+    {
+      "id": "A",
+      "candidates": [
+        {"id": "north", "body": "钥匙在北厅"},
+        {"id": "south", "body": "钥匙在南厅"},
+        {"id": "short", "body": "钥匙在"}
+      ],
+      "cues": {
+        "long": ["north", "south"],
+        "north": ["north"],
+        "short": ["short"],
+        "south": ["south"]
+      }
+    },
+    {
+      "id": "B",
+      "candidates": [{"id": "bell", "body": "请听铃声"}]
+    }
+  ]
+}

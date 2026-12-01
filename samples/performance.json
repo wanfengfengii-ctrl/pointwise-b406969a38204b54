@@ -1,0 +1,8 @@
+{
+  "draft_id": "riddle",
+  "show_id": "matinee",
+  "station": "main-screen",
+  "starts": ["B", "A"],
+  "choice": {"line_id": "A", "cue": "short", "operation_id": "director-1"},
+  "seal_id": "matinee-record"
+}
