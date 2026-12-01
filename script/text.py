@@ -10,6 +10,14 @@ class BusinessError(Exception):
         self.field = field
 
 
+class PartialResponse:
+    """A successful response that must be answered with a non-200 status."""
+
+    def __init__(self, status, document):
+        self.status = status
+        self.document = document
+
+
 def invalid_field(field, reason):
     return BusinessError(422, 'invalid_field', reason, field)
 

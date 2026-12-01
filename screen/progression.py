@@ -1,9 +1,11 @@
-from screen.rendering import make_append_event, make_event, visible_suffix
+from screen.rendering import (
+    display_text, make_append_event, make_event, reservation_active, visible_suffix,
+)
 from script.text import BusinessError
 from show.lineup import next_line
 
 
-def apply_evidence(presentation, evidence):
+def apply_evidence(presentation, evidence, remaining=None):
     line_id = evidence['line_id']
     progress = presentation['lines'].get(line_id)
     if progress is None:
@@ -12,6 +14,7 @@ def apply_evidence(presentation, evidence):
             'ended': False,
             'text': '',
             'evidence': evidence,
+            'remaining': remaining,
         }
         return True
 
@@ -28,6 +31,7 @@ def apply_evidence(presentation, evidence):
     if previous['final'] and (not evidence['final'] or evidence['text'] != previous['text']):
         raise BusinessError(409, 'invalid_delivery', 'delivery conflicts with an established line ending')
     progress['evidence'] = evidence
+    progress['remaining'] = remaining
     return True
 
 
@@ -44,14 +48,35 @@ def advance_lineup(presentation, lineup):
             presentation['screen_line'] = line_id
             events.append(make_event('start', evidence))
 
-        suffix = visible_suffix(progress['text'], evidence['text'])
+        display = display_text(presentation, line_id, progress)
+        suffix = visible_suffix(progress['text'], display)
         if suffix:
-            progress['text'] = evidence['text']
+            progress['text'] = display
             events.append(make_append_event(suffix, evidence))
-        if not evidence['final']:
+        if not evidence['final'] or reservation_active(presentation, line_id):
             break
 
         progress['ended'] = True
         events.append(make_event('end', evidence))
         presentation['active_line'] = next_line(lineup, line_id)
+    return events
+
+
+def join_tail_line(presentation, lineup):
+    ticket = presentation['tail']
+    line_id = ticket['line_id']
+    progress = presentation['lines'][line_id]
+    evidence = progress['evidence']
+    full = evidence['text']
+    events = [{
+        'kind': 'join',
+        'line_id': line_id,
+        'source': {'kind': 'tail', 'tail_id': ticket['tail_id']},
+        'text': full,
+    }]
+    progress['text'] = full
+    progress['ended'] = True
+    events.append(make_event('end', evidence))
+    presentation['active_line'] = next_line(lineup, line_id)
+    events.extend(advance_lineup(presentation, lineup))
     return events

@@ -10,16 +10,18 @@ from choice.admission import choose
 from choice.dispatch import make_start_delivery
 from choice.journal import ChoiceJournal
 from choice.lookup import get_choice_receipt, get_original_delivery
+from choice.reduction import initial_candidates
 from record.archive import RecordArchive
 from record.readback import read
 from record.seal import seal
 from screen.intake import deliver
 from screen.ledger import ScreenLedger
+from screen.tail import get_tail_delivery, issue_tail, join_tail, lookup_tail
 from screen.view import view
 from script.drafts import load_draft, save_draft
 from script.releases import load_release, release_script
 from script.repository import ScriptRepository, encode, transaction
-from script.text import BusinessError, invalid_field, require_identifier
+from script.text import BusinessError, PartialResponse, invalid_field, require_identifier
 from show.closing import close_performance
 from show.lineup import require_line
 from show.opening import initialize_performances, load_performance, open_performance
@@ -36,6 +38,9 @@ ROUTES = {
     ('GET', '/choice'): ('show_id', 'operation_id'),
     ('GET', '/original'): ('show_id', 'operation_id'),
     ('POST', '/deliver'): ('station', 'delivery'),
+    ('POST', '/tail'): ('show_id', 'line_id', 'request_id', 'k'),
+    ('GET', '/tail'): ('show_id', 'tail_id'),
+    ('POST', '/tail/join'): ('show_id', 'tail_id', 'request_id'),
     ('GET', '/view'): ('show_id',),
     ('POST', '/close'): ('show_id',),
     ('POST', '/seal'): ('show_id', 'seal_id'),
@@ -76,7 +81,7 @@ def _request_fields(method, path, document):
     for field in fields:
         if field not in document:
             raise invalid_field(field, 'required field is missing')
-        if field not in ('draft', 'delivery'):
+        if field not in ('draft', 'delivery', 'k'):
             require_identifier(document[field], field)
     extras = document.keys() - set(fields)
     if extras:
@@ -84,14 +89,20 @@ def _request_fields(method, path, document):
     return [document[field] for field in fields]
 
 
-def _start(editor, repository, show_id, line_id):
+def _start_line(editor, repository, show_id, line_id):
     performance = load_performance(editor, show_id)
     slot = require_line(performance['lineup'], line_id)
     line = load_release(repository, performance['release_id'])['lines'][slot]
+    return performance, line
+
+
+def _start(editor, repository, show_id, line_id):
+    performance, line = _start_line(editor, repository, show_id, line_id)
     return make_start_delivery(performance, line)
 
 
-def _check_original(editor, repository, journal, submitted):
+def _check_original(editor, repository, journal, ledger, submitted):
+    remaining = None
     try:
         if not isinstance(submitted, dict) or not isinstance(submitted.get('source'), dict):
             raise ValueError('invalid delivery object')
@@ -99,17 +110,24 @@ def _check_original(editor, repository, journal, submitted):
         source = submitted['source']
         if source.get('kind') == 'start':
             line_id = require_identifier(submitted.get('line_id'), 'delivery.line_id')
-            original = _start(editor, repository, show_id, line_id)
+            performance, line = _start_line(editor, repository, show_id, line_id)
+            original = make_start_delivery(performance, line)
+            remaining = initial_candidates(line)
         elif source.get('kind') == 'choice':
             operation_id = require_identifier(source.get('operation_id'), 'delivery.source.operation_id')
-            original = get_original_delivery(journal, show_id, operation_id)
+            receipt = get_choice_receipt(journal, show_id, operation_id)
+            original = receipt['delivery']
+            remaining = receipt['remaining']
+        elif source.get('kind') == 'tail':
+            tail_id = require_identifier(source.get('tail_id'), 'delivery.source.tail_id')
+            original = get_tail_delivery(editor, ledger, show_id, tail_id)
         else:
             raise ValueError('unknown source kind')
         if encode(original) != encode(submitted):
             raise ValueError('delivery differs from its source')
     except (BusinessError, ValueError, TypeError) as error:
         raise BusinessError(409, 'invalid_delivery', 'delivery does not match an issued original') from error
-    return original
+    return original, remaining
 
 
 def handle_request(directory, method, path, document):
@@ -145,10 +163,19 @@ def handle_request(directory, method, path, document):
                 station, submitted = fields
                 # Hold the assignment stable until the separate screen commit finishes.
                 with transaction(editor):
-                    original = _check_original(editor, repository, journal, submitted)
+                    original, remaining = _check_original(editor, repository, journal, ledger, submitted)
                     assigned = active_assignment(editor, station)
                     performance = load_performance(editor, assigned) if assigned is not None else None
-                    return deliver(ledger, station, performance, original)
+                    return deliver(ledger, station, performance, original, remaining)
+            case 'POST', '/tail':
+                with transaction(editor):
+                    return issue_tail(editor, repository, journal, ledger, *fields)
+            case 'GET', '/tail':
+                with transaction(editor, write=False):
+                    return lookup_tail(editor, ledger, *fields)
+            case 'POST', '/tail/join':
+                with transaction(editor):
+                    return join_tail(editor, ledger, *fields)
             case 'GET', '/view':
                 with transaction(editor, write=False):
                     return view(editor, ledger, *fields)
@@ -223,7 +250,10 @@ class _Handler(BaseHTTPRequestHandler):
                 detail['field'] = error.field
             self._respond(error.status, {'error': detail})
         else:
-            self._respond(200, result)
+            if isinstance(result, PartialResponse):
+                self._respond(result.status, result.document)
+            else:
+                self._respond(200, result)
 
     def do_GET(self):
         self._run('GET')

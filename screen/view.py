@@ -22,6 +22,12 @@ def _line_view(presentation, line_id):
 def project_view(performance, snapshot):
     presentation = snapshot['presentation']
     lines = [_line_view(presentation, line_id) for line_id in performance['lineup']]
+    ticket = presentation.get('tail')
+    if ticket is not None and ticket['shown'] and not ticket['joined']:
+        for entry in lines:
+            if entry['line_id'] == ticket['line_id']:
+                entry['tail'] = ticket['text']
+                break
     screen_line = presentation['screen_line']
     screen = None
     if screen_line is not None:

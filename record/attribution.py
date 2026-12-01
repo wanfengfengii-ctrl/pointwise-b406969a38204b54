@@ -1,5 +1,5 @@
 from choice.dispatch import make_start_delivery
-from choice.lookup import get_original_delivery
+from choice.lookup import get_choice_receipt
 from script.releases import load_release
 from script.text import BusinessError
 from show.lineup import require_line
@@ -9,7 +9,7 @@ def missing_evidence(reason):
     return BusinessError(409, 'evidence_incomplete', reason)
 
 
-def resolve_event_origin(repository, journal, performance, event):
+def resolve_event_details(repository, journal, performance, event):
     source = event.get('source')
     if not isinstance(source, dict):
         raise missing_evidence('event has no source reference')
@@ -18,9 +18,13 @@ def resolve_event_origin(repository, journal, performance, event):
         position = require_line(performance['lineup'], line_id)
         if source == {'kind': 'start'}:
             release = load_release(repository, performance['release_id'])
-            packet = make_start_delivery(performance, release['lines'][position])
+            line = release['lines'][position]
+            packet = make_start_delivery(performance, line)
+            remaining = [candidate['id'] for candidate in line['candidates']]
         elif source.get('kind') == 'choice' and isinstance(source.get('operation_id'), str):
-            packet = get_original_delivery(journal, performance['show_id'], source['operation_id'])
+            receipt = get_choice_receipt(journal, performance['show_id'], source['operation_id'])
+            packet = receipt['delivery']
+            remaining = receipt['remaining']
         else:
             raise missing_evidence('event source is not a start or an original choice')
     except BusinessError as error:
@@ -40,6 +44,11 @@ def resolve_event_origin(repository, journal, performance, event):
         'line_id': packet['line_id'],
         'order': packet['order'],
     }
+    return origin, packet, remaining
+
+
+def resolve_event_origin(repository, journal, performance, event):
+    origin, packet, _ = resolve_event_details(repository, journal, performance, event)
     return origin, packet
 
 
